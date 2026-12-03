@@ -57,14 +57,14 @@ jobs:
         id: build
         uses: docker/build-push-action@v7
         with:
-          context: "{{defaultContext}}:zlibng"
+          context: "{{defaultContext}}:zlib-ng"
           platforms: linux/${{ matrix.arch }}
           build-args: |
             GIT_TAG=${{ env.VERSION }}
           outputs: |
             type=image,"name=${{ env.GHCR_IMAGE }},${{ env.DOCKERHUB_IMAGE }}",push-by-digest=true,name-canonical=true,push=true
           labels: |
-            org.opencontainers.image.source=https://github.com/uniqrn/container-app
+            org.opencontainers.image.source=https://github.com/uniqrn/container-lib
             org.opencontainers.image.version=${{ env.VERSION }}
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.licenses=Zlib
