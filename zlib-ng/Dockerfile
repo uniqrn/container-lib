@@ -10,7 +10,7 @@ RUN make test
 RUN cp -L libz.so.1 /built/libz.so.1 \
     && chmod 0444 /built/libz.so.1
 RUN ln -s ../libz.so.1 /built/lib/libz.so.1
-RUN ldd /built/libz.so.1
+RUN ldd /built/libz.so.1 \
     && readelf -d /built/libz.so.1 \
     && readelf -V /built/libz.so.1
 
