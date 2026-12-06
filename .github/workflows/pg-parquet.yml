@@ -1,0 +1,138 @@
+name: pg-parquet
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'pg-parquet/**'
+      - '!pg-parquet/**/README.md'
+      - '.github/workflows/pg-parquet.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: pg-parquet-release
+  cancel-in-progress: false
+
+env:
+  POSTGRES_VERSION: '19'
+  VERSION: '0.6.2'
+  GHCR_IMAGE: ghcr.io/uniqrn/lib/pg-parquet
+  DOCKERHUB_IMAGE: docker.io/uniqrn/lib-pg-parquet
+
+jobs:
+  build:
+    name: Build (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-26.04
+          - arch: arm64
+            runner: ubuntu-26.04-arm
+
+    steps:
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Login to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v4
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build and push by digest
+        id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: "{{defaultContext}}:pg-parquet"
+          platforms: linux/${{ matrix.arch }}
+          build-args: |
+            PG_PARQUET_VERSION=${{ env.VERSION }}
+          outputs: |
+            type=image,"name=${{ env.GHCR_IMAGE }},${{ env.DOCKERHUB_IMAGE }}",push-by-digest=true,name-canonical=true,push=true
+          labels: |
+            org.opencontainers.image.source=https://github.com/uniqrn/container-lib
+            org.opencontainers.image.version=${{ env.VERSION }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          provenance: mode=max
+          sbom: true
+
+      - name: Export digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          mkdir -p /tmp/digests
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          printf '%s\n' "$DIGEST" \
+            > /tmp/digests/${{ matrix.arch }}
+
+      - name: Upload digest
+        uses: actions/upload-artifact@v7
+        with:
+          name: digest-${{ matrix.arch }}
+          path: /tmp/digests/${{ matrix.arch }}
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: Publish multi-architecture images
+    runs-on: ubuntu-26.04
+    needs: build
+
+    steps:
+      - name: Download digests
+        uses: actions/download-artifact@v8
+        with:
+          pattern: digest-*
+          path: /tmp/digests
+          merge-multiple: true
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Login to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v4
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Create multi-architecture manifests
+        run: |
+          set -euo pipefail
+          AMD64=$(cat /tmp/digests/amd64)
+          ARM64=$(cat /tmp/digests/arm64)
+
+          for IMAGE in "$GHCR_IMAGE" "$DOCKERHUB_IMAGE"; do
+            docker buildx imagetools create \
+              --tag "$IMAGE:$POSTGRES_VERSION-$VERSION" \
+              --tag "$IMAGE:latest" \
+              "$IMAGE@$AMD64" \
+              "$IMAGE@$ARM64"
+          done
+
+      - name: Inspect published images
+        run: |
+          docker buildx imagetools inspect \
+            "$GHCR_IMAGE:$POSTGRES_VERSION-$VERSION"
+          docker buildx imagetools inspect \
+            "$DOCKERHUB_IMAGE:$POSTGRES_VERSION-$VERSION"
