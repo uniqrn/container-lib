@@ -33,6 +33,12 @@ RUN cargo pgrx package \
     --cargo=--locked \
     --out-dir /built
 
+# NOTE respect dynamic_library_path
+RUN sed -i '/^module_pathname/s|\$libdir/||' \
+    /built/usr/share/postgresql/19/extension/pg_parquet.control
+
+
 FROM scratch
+LABEL maintainer="Unicorn Research Ltd."
 COPY --from=builder /built/usr/lib/postgresql/19/lib/ /lib/
 COPY --from=builder /built/usr/share/postgresql/19/ /share/
