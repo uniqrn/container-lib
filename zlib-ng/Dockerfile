@@ -1,9 +1,9 @@
 FROM mirror.gcr.io/buildpack-deps:trixie@sha256:e7fa9e45c297f7b752fb6337df32cd744f354b3d7494195e151ece03fdb7e3e8 AS builder
-ARG GIT_TAG=2.3.3
+ARG VERSION=2.3.3
 
 WORKDIR /build
 RUN mkdir -p /built/lib/
-RUN git clone --depth 1 -b $GIT_TAG https://github.com/zlib-ng/zlib-ng.git .
+RUN git clone --depth 1 -b "$VERSION" https://github.com/zlib-ng/zlib-ng.git .
 RUN ./configure --zlib-compat
 RUN make -j"$(nproc)"
 RUN make test

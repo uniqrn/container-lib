@@ -1,9 +1,9 @@
 FROM rust:trixie AS builder
 
-ARG PG_PARQUET_VERSION=0.6.2
+ARG VERSION=0.6.2
 
 RUN git clone --depth 1 \
-    --branch "v${PG_PARQUET_VERSION}" \
+    --branch "v${VERSION}" \
     https://github.com/CrunchyData/pg_parquet.git \
     /build/pg_parquet
 
