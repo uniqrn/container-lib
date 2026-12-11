@@ -1,0 +1,177 @@
+name: Track Upstreams
+
+on:
+  schedule:
+    # Daily at 03:17 UTC (12:17 JST)
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+    inputs:
+      app:
+        description: 'Only check a specific app from .github/upstreams.json (leave empty for all)'
+        required: false
+        type: string
+      dry_run:
+        description: 'Detect updates without creating/merging PRs or dispatching workflows'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write
+
+concurrency:
+  group: track-upstreams
+  cancel-in-progress: false
+
+jobs:
+  track:
+    name: Check and apply upstream updates
+    runs-on: ubuntu-26.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Detect upstream updates
+        id: check
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET_APP: ${{ inputs.app || '' }}
+        run: |
+          set -euo pipefail
+          cmd=(python3 .github/scripts/check-upstreams.py check --config .github/upstreams.json --output /tmp/upstreams.json)
+          if [ -n "$TARGET_APP" ]; then
+            cmd+=(--app "$TARGET_APP")
+          fi
+          check_rc=0
+          "${cmd[@]}" || check_rc=$?
+          cat /tmp/upstreams.json
+          echo "check_rc=$check_rc" >> "$GITHUB_OUTPUT"
+
+      - name: Apply updates
+        if: ${{ inputs.dry_run != true }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ ! -f /tmp/upstreams.json ]; then
+            echo "No upstream check report generated; skipping apply." >&2
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          apply_rc=0
+
+          while IFS= read -r item; do
+            app=$(jq -r '.app' <<<"$item")
+            dockerfile=$(jq -r '.dockerfile' <<<"$item")
+            workflow=$(jq -r '.workflow' <<<"$item")
+            delivery=$(jq -r '.delivery' <<<"$item")
+            current_version=$(jq -r '.current_version' <<<"$item")
+            new_version=$(jq -r '.new_version' <<<"$item")
+            published_at=$(jq -r '.published_at' <<<"$item")
+            release_url=$(jq -r '.release_url' <<<"$item")
+            policy_json=$(jq -c '.policy' <<<"$item")
+
+            echo "::group::Updating $app ($current_version -> $new_version, delivery=$delivery)"
+            if ! (
+              set -euo pipefail
+              branch="update/${app}"
+              title="chore(${app}): update ${current_version} to ${new_version}"
+              body=$(cat <<EOF
+          Automated upstream version update.
+
+          - **App**: \`${app}\`
+          - **Version**: \`${current_version}\` → \`${new_version}\`
+          - **Upstream published**: \`${published_at}\`
+          - **Upstream release**: ${release_url}
+          - **Policy**: \`${policy_json}\`
+          - **Delivery**: \`${delivery}\`
+          EOF
+              )
+
+              git checkout main
+              git pull --ff-only origin main
+              git checkout -B "$branch" main
+
+              python3 .github/scripts/check-upstreams.py update-dockerfile \
+                --dockerfile "$dockerfile" \
+                --version "$new_version"
+
+              changed=$(git diff --name-only)
+              if [ "$changed" != "$dockerfile" ]; then
+                echo "Unexpected modified files: $changed" >&2
+                exit 1
+              fi
+
+              git add "$dockerfile"
+              git commit -m "$title"
+              git push --force origin "$branch"
+
+              pr_number=$(gh pr list --head "$branch" --state open --json number --jq '.[0].number // empty')
+              if [ -n "$pr_number" ]; then
+                gh pr edit "$pr_number" --title "$title" --body "$body"
+              else
+                pr_url=$(gh pr create --base main --head "$branch" --title "$title" --body "$body")
+                pr_number="${pr_url##*/}"
+              fi
+
+              if [ "$delivery" = "auto-merge" ]; then
+                merged=0
+                for attempt in 1 2 3 4 5; do
+                  if gh pr merge "$pr_number" --squash --delete-branch; then
+                    merged=1
+                    break
+                  fi
+                  echo "Merge attempt $attempt failed; retrying in 3s..." >&2
+                  sleep 3
+                done
+                if [ "$merged" -ne 1 ]; then
+                  echo "Failed to auto-merge PR #$pr_number after retries" >&2
+                  exit 1
+                fi
+                git checkout main
+                git pull --ff-only origin main
+                # Merges made with GITHUB_TOKEN do not trigger on: push workflows,
+                # so explicitly dispatch the app's release workflow on main.
+                gh workflow run "$workflow" --ref main
+              fi
+            ); then
+              echo "::error::Failed to apply update for $app"
+              apply_rc=1
+            fi
+            echo "::endgroup::"
+          done < <(jq -c '.results[] | select(.status == "update-available")' /tmp/upstreams.json)
+
+          exit "$apply_rc"
+
+      - name: Write job summary
+        if: always()
+        env:
+          DRY_RUN: ${{ inputs.dry_run || false }}
+        run: |
+          set -euo pipefail
+          if [ ! -f /tmp/upstreams.json ]; then
+            exit 0
+          fi
+          {
+            echo "## Upstream Tracking Summary"
+            if [ "$DRY_RUN" = "true" ]; then
+              echo "_Dry-run mode: no PRs were created, merged, or dispatched._"
+            fi
+            echo ""
+            echo "| App | Status | Current | New | Delivery | Details |"
+            echo "| :--- | :--- | :--- | :--- | :--- | :--- |"
+            jq -r '.results[] | "| `\(.app)` | \(.status) | `\(.current_version // "-")` | `\(.new_version // "-")` | `\(.delivery // "-")` | \(.release_url // .error // "-") |"' /tmp/upstreams.json
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Fail if upstream detection had errors
+        if: ${{ steps.check.outputs.check_rc != '0' }}
+        run: exit 1

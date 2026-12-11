@@ -1,0 +1,20 @@
+{
+  "apps": {
+    "zlib-ng": {
+      "workflow": "zlibng.yml",
+      "source": {
+        "type": "github-release",
+        "repo": "zlib-ng/zlib-ng"
+      },
+      "versioning": {
+        "scheme": "semver",
+        "prefix": ""
+      },
+      "policy": {
+        "track": "latest",
+        "min_age_days": 0
+      },
+      "delivery": "auto-merge"
+    }
+  }
+}

@@ -19,14 +19,36 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  VERSION: '2.3.3'
   GHCR_IMAGE: ghcr.io/uniqrn/lib/zlibng
   DOCKERHUB_IMAGE: docker.io/uniqrn/lib-zlibng
 
 jobs:
+  version:
+    name: Resolve version
+    runs-on: ubuntu-26.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+
+    steps:
+      - name: Checkout Dockerfile
+        uses: actions/checkout@v7
+        with:
+          sparse-checkout: |
+            /.github/scripts/read-version.sh
+            /zlib-ng/Dockerfile
+          sparse-checkout-cone-mode: false
+
+      - name: Read VERSION from Dockerfile
+        id: version
+        run: |
+          set -euo pipefail
+          VERSION=$(.github/scripts/read-version.sh zlib-ng/Dockerfile)
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
   build:
     name: Build (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
+    needs: version
     strategy:
       fail-fast: false
       matrix:
@@ -60,12 +82,12 @@ jobs:
           context: "{{defaultContext}}:zlib-ng"
           platforms: linux/${{ matrix.arch }}
           build-args: |
-            GIT_TAG=${{ env.VERSION }}
+            VERSION=${{ needs.version.outputs.version }}
           outputs: |
             type=image,"name=${{ env.GHCR_IMAGE }},${{ env.DOCKERHUB_IMAGE }}",push-by-digest=true,name-canonical=true,push=true
           labels: |
             org.opencontainers.image.source=https://github.com/uniqrn/container-lib
-            org.opencontainers.image.version=${{ env.VERSION }}
+            org.opencontainers.image.version=${{ needs.version.outputs.version }}
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.licenses=Zlib
           provenance: mode=max
@@ -91,7 +113,9 @@ jobs:
   publish:
     name: Publish multi-architecture images
     runs-on: ubuntu-26.04
-    needs: build
+    needs: [version, build]
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
 
     steps:
       - name: Download digests
