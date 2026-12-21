@@ -152,6 +152,7 @@ jobs:
           for IMAGE in "$GHCR_IMAGE" "$DOCKERHUB_IMAGE"; do
             docker buildx imagetools create \
               --tag "$IMAGE:$POSTGRES_VERSION-$VERSION" \
+              --tag "$IMAGE:$VERSION" \
               --tag "$IMAGE:latest" \
               "$IMAGE@$AMD64" \
               "$IMAGE@$ARM64"
@@ -162,4 +163,8 @@ jobs:
           docker buildx imagetools inspect \
             "$GHCR_IMAGE:$POSTGRES_VERSION-$VERSION"
           docker buildx imagetools inspect \
+            "$GHCR_IMAGE:$VERSION"
+          docker buildx imagetools inspect \
             "$DOCKERHUB_IMAGE:$POSTGRES_VERSION-$VERSION"
+          docker buildx imagetools inspect \
+            "$DOCKERHUB_IMAGE:$VERSION"
