@@ -15,6 +15,22 @@
         "min_age_days": 0
       },
       "delivery": "auto-merge"
+    },
+    "pgtap": {
+      "source": {
+        "type": "github-release",
+        "repo": "theory/pgtap",
+        "tag_prefix": "v"
+      },
+      "versioning": {
+        "scheme": "semver",
+        "prefix": ""
+      },
+      "policy": {
+        "track": "latest",
+        "min_age_days": 0
+      },
+      "delivery": "auto-merge"
     }
   }
 }
